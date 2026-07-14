@@ -8,7 +8,7 @@ import { renderConfig, renderMarkdown } from "./render.js";
 const program = new Command()
   .name("mcp-match")
   .description("Recommend the smallest explainable MCP tool set for a workflow.")
-  .version("0.2.0");
+  .version("0.3.0");
 
 program.command("index")
   .description("Normalize a registry export, URL, or local manifest into a catalog.")

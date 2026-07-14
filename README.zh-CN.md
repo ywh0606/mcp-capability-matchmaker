@@ -1,28 +1,26 @@
 # MCP Capability Matchmaker
 
-根据自然语言工作流，推荐尽量少、可解释的 MCP 工具组合。
+MCP Capability Matchmaker 现在是一个 MCP 网关，同时保留离线目录 CLI。
+网关读取可信的目录文件，启动或连接其中配置的上游 MCP Server，动态发现
+实时工具，并通过一个 stdio MCP 入口代理这些工具。CLI 仍可在不连接上游的
+情况下导入、检查和推荐目录中的工具。
 
-本项目现在既是标准 MCP Server，也是命令行工具。MCP Server 使用 stdio，
-可以直接接入 Codex、Claude Desktop、Cursor 或其他 MCP 客户端。
-
-## 作为 MCP Server 使用
-
-先安装依赖并构建：
+## 快速启动网关
 
 ```bash
 npm install
 npm run build
 ```
 
-在客户端配置中传入要分析的目录文件：
+在 MCP 客户端中配置网关：
 
 ```json
 {
   "mcpServers": {
-    "capability-matchmaker": {
+    "capability-gateway": {
       "command": "node",
       "args": [
-        "/项目绝对路径/dist/mcp-server.js",
+        "/项目绝对路径/mcp-capability-matchmaker/dist/mcp-server.js",
         "--catalog",
         "/目录绝对路径/catalog.json"
       ]
@@ -31,67 +29,95 @@ npm run build
 }
 ```
 
-Codex `config.toml` 配置：
-
-```toml
-[mcp_servers.capability-matchmaker]
-command = "node"
-args = ["/项目绝对路径/dist/mcp-server.js", "--catalog", "/目录绝对路径/catalog.json"]
-```
-
-也可以通过环境变量 `MCP_MATCH_CATALOG` 设置默认目录；单次工具调用可用
-`catalogPath` 覆盖。Server 暴露两个本地只读工具：
-
-- `recommend_tools`：根据自然语言工作流推荐有限、可解释的工具组合。
-- `inspect_catalog`：检查目录规模、风险标记和元数据缺口。
-
-本地开发可运行：`npm run dev:mcp -- --catalog examples/catalog.json`。
-
-项目可以导入本地 Registry 快照或 MCP manifest，完成工具相关度排序、
-JSON Schema 必填参数检查、能力重叠分析、工具上下文成本估算，并生成
-Claude、Cursor 或 Codex 的候选配置。
-
-CLI 默认只读：不会安装、连接或执行任何 MCP Server。
-
-## 快速开始
+安装包同时提供 `mcp-capability-gateway` 可执行别名，历史别名
+`mcp-capability-matchmaker` 继续保留。本地开发可运行：
 
 ```bash
-npm install
-npm run build
-
-node dist/cli.js recommend \
-  "读取 Linear issue ENG-42，修改 GitHub repository，然后发送 Slack 通知" \
-  --catalog examples/catalog.json
+npm run dev:mcp -- --catalog examples/catalog.json
 ```
 
-生成 Codex 候选配置：
+网关会并行连接目录中的所有上游。某个上游失败时，其他健康上游仍可用。
+实时发现的工具以 `server__tool` 形式暴露；非法字符会被规范化，重名时会
+追加稳定后缀。调用会转发到原始上游，并保留 JSON Schema、annotations、
+output schema 以及文本、图片、音频、嵌入资源和结构化结果等内容。
 
-```bash
-node dist/cli.js recommend "读取 Linear issue" \
-  --catalog examples/catalog.json \
-  --format codex
+网关还提供两个只读内置工具：
+
+| MCP 工具 | 用途 |
+| --- | --- |
+| `gateway__recommend_tools` | 根据当前已连接且可调用的实时工具进行推荐 |
+| `gateway__inspect_catalog` | 返回配置上游、连接状态、实时工具数量和元数据缺口 |
+
+网关下游入口使用 stdio；上游支持 stdio 和 Streamable HTTP。HTTP 认证应放在
+`headers` 中。每个 `env` 或 `headers` 值都必须是完整的 `${ENV_VAR}` 占位符，
+由网关进程环境解析。变量缺失时只禁用受影响的上游，诊断和错误消息不会
+返回密钥值。
+
+## 目录格式
+
+目录使用 `version: 1`。网关场景中 `tools` 可以省略，默认为空数组；运行时
+的 `tools/list` 结果是权威工具定义。静态工具信息仍可供离线 CLI 做排序和
+元数据检查。
+
+```json
+{
+  "version": 1,
+  "servers": [
+    {
+      "name": "linear",
+      "description": "读取和更新 Linear issue。",
+      "transport": {
+        "command": "npx",
+        "args": ["-y", "@example/linear-mcp"],
+        "env": { "LINEAR_API_KEY": "${LINEAR_API_KEY}" }
+      },
+      "tools": []
+    },
+    {
+      "name": "slack",
+      "transport": {
+        "url": "https://mcp.example.com/slack",
+        "headers": { "Authorization": "${SLACK_AUTHORIZATION}" }
+      },
+      "tools": []
+    }
+  ]
+}
 ```
 
-导入 Registry 导出文件：
+每个 transport 必须是二选一：stdio（`command`，可选 `args`、`env`）或
+Streamable HTTP（`url`，可选 `headers`）。目录属于可执行配置：启动网关
+可能执行本地命令，也可能访问远程网络服务。
+
+## 离线 CLI
+
+`mcp-match` CLI 不会启动、连接或执行 MCP Server。它用于规范化 Registry
+导出文件、检查元数据质量和生成可解释的工具推荐：
 
 ```bash
 node dist/cli.js index examples/registry-export.json --output catalog.json
 node dist/cli.js inspect --catalog catalog.json
+node dist/cli.js recommend \
+  "读取 Linear issue ENG-42，修改 GitHub 仓库，然后通知 Slack" \
+  --catalog catalog.json
 ```
 
-## MVP 能力
+| 命令 | 用途 |
+| --- | --- |
+| `mcp-match index <input>` | 从文件或 URL 规范化 JSON/YAML 目录 |
+| `mcp-match inspect -c <catalog>` | 报告目录规模和元数据质量 |
+| `mcp-match recommend <task> -c <catalog>` | 选择并解释尽量少的工具组合 |
 
-- 从 JSON、YAML、本地文件或 HTTP URL 导入目录数据。
-- 按任务语义和能力标签排序工具。
-- 使用贪心覆盖算法控制工具数量。
-- 显示必填参数、缺失参数、能力重叠和高风险工具。
-- 估算注入模型上下文的工具 Schema token 数。
-- 输出 Markdown、JSON、Claude、Cursor 和 Codex 格式。
+输出格式支持 `markdown`、`json`、`claude`、`cursor` 和 `codex`。
 
-## 边界
+## 当前边界
 
-推荐结果不能证明工作流一定可执行，也不代表第三方 MCP Server 安全。
-生成配置前后都应人工检查包名、命令、URL、环境变量和权限。
+- 本版本只代理 Tools；不代理 Resources、Prompts、Sampling、Elicitation 和
+  task-based execution。
+- 不提供网关级自动重连；Streamable HTTP transport 自身的短暂重连仍可能生效。
+- 网关下游只支持 stdio；HTTP 网关入口、生产级鉴权、审计和限流不在本轮范围内。
+- 单个上游失败会被隔离并显示在检查结果中；刷新失败时保留上一份工具快照，
+  直到连接关闭。
 
 ## 开发
 
@@ -100,4 +126,4 @@ npm install
 npm run check
 ```
 
-项目采用 MIT License。
+项目采用 MIT License，详见 [SECURITY.md](SECURITY.md)。

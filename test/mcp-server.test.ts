@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +35,8 @@ describe("MCP server", () => {
       arguments: { task: "Read a Linear issue and notify Slack" }
     });
     expect(result.isError).not.toBe(true);
-    const body = JSON.parse(result.content[0].type === "text" ? result.content[0].text : "{}");
+    const content = (result as CallToolResult).content;
+    const body = JSON.parse(content[0].type === "text" ? content[0].text : "{}");
     expect(body.selected.map((item: { id: string }) => item.id)).toEqual([
       "linear/get_issue",
       "slack/post_message"

@@ -32,10 +32,14 @@ export function renderMarkdown(result: Recommendation): string {
 function serverConfig(server: Server) {
   if (!server.transport) return null;
   const value: Record<string, unknown> = {};
-  if (server.transport.command) value.command = server.transport.command;
-  if (server.transport.args) value.args = server.transport.args;
-  if (server.transport.url) value.url = server.transport.url;
-  if (server.transport.env) value.env = server.transport.env;
+  if (server.transport.command !== undefined) {
+    value.command = server.transport.command;
+    if (server.transport.args) value.args = server.transport.args;
+    if (server.transport.env) value.env = server.transport.env;
+  } else {
+    value.url = server.transport.url;
+    if (server.transport.headers) value.headers = server.transport.headers;
+  }
   return value;
 }
 

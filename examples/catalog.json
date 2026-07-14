@@ -83,7 +83,8 @@
       "name": "slack",
       "description": "Send messages and notifications to Slack channels.",
       "transport": {
-        "url": "https://mcp.example.com/slack"
+        "url": "https://mcp.example.com/slack",
+        "headers": { "Authorization": "${SLACK_AUTHORIZATION}" }
       },
       "tools": [
         {

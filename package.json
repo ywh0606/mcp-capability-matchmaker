@@ -1,11 +1,12 @@
 {
   "name": "mcp-capability-matchmaker",
-  "version": "0.2.0",
-  "description": "An MCP server and CLI that recommend the smallest explainable tool set for a workflow.",
+  "version": "0.3.0",
+  "description": "An MCP gateway that discovers, recommends, and proxies tools from configured upstream servers.",
   "type": "module",
   "bin": {
     "mcp-match": "dist/cli.js",
-    "mcp-capability-matchmaker": "dist/mcp-server.js"
+    "mcp-capability-matchmaker": "dist/mcp-server.js",
+    "mcp-capability-gateway": "dist/mcp-server.js"
   },
   "files": [
     "dist",
@@ -17,7 +18,8 @@
     "dev:mcp": "tsx src/mcp-server.ts",
     "start:mcp": "node dist/mcp-server.js",
     "test": "vitest run",
-    "check": "npm run build && npm test"
+    "typecheck:test": "tsc -p tsconfig.test.json",
+    "check": "npm run build && npm run typecheck:test && npm test"
   },
   "keywords": [
     "mcp",
@@ -25,7 +27,8 @@
     "agent",
     "tool-selection",
     "cli",
-    "mcp-server"
+    "mcp-server",
+    "mcp-gateway"
   ],
   "license": "MIT",
   "repository": {

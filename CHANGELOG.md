@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 - 2026-07-14
+
+- Upgrade the static recommendation server into a runtime MCP gateway.
+- Connect configured stdio and Streamable HTTP upstreams in parallel and
+  dynamically discover their tools.
+- Proxy live tools as `server__tool`, preserving upstream schemas, annotations,
+  output schemas, and result content.
+- Isolate failed upstreams and expose connection health and live tool counts
+  through the gateway inspection tool.
+- Add environment-variable placeholder resolution with secret redaction for
+  stdio environments and HTTP headers.
+- Add the `mcp-capability-gateway` executable alias while retaining existing
+  package entry points.
+- Keep the offline catalog import, inspect, recommend, and render workflows.
+
 ## 0.2.0 - 2026-07-14
 
 - Add a standards-based MCP server over stdio.

@@ -8,12 +8,23 @@ export type JsonSchema = {
   [key: string]: unknown;
 };
 
-export type TransportConfig = {
-  command?: string;
+export type StdioTransportConfig = {
+  command: string;
   args?: string[];
-  url?: string;
   env?: Record<string, string>;
+  url?: never;
+  headers?: never;
 };
+
+export type StreamableHttpTransportConfig = {
+  url: string;
+  headers?: Record<string, string>;
+  command?: never;
+  args?: never;
+  env?: never;
+};
+
+export type TransportConfig = StdioTransportConfig | StreamableHttpTransportConfig;
 
 export type Tool = {
   name: string;

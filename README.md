@@ -1,26 +1,26 @@
 # MCP Capability Matchmaker
 
-Find the smallest explainable MCP tool set for a natural-language workflow.
+MCP Capability Matchmaker is an MCP gateway and an offline catalog CLI. The
+gateway reads a trusted catalog, starts or connects to the configured upstream
+MCP servers, discovers their live tools, and exposes those tools through one
+stdio MCP endpoint. The CLI remains useful for importing, inspecting, and
+ranking catalog metadata without connecting to any upstream.
 
-This package is both a standard MCP server and a command-line tool. The MCP
-server uses stdio and can be added directly to Codex, Claude Desktop, Cursor,
-or another MCP client.
+## Gateway quick start
 
-## Use as an MCP server
-
-Install dependencies and build once:
+Install and build once:
 
 ```bash
 npm install
 npm run build
 ```
 
-Add the server to a client, passing the catalog it should analyze:
+Configure an MCP client with the gateway entry point:
 
 ```json
 {
   "mcpServers": {
-    "capability-matchmaker": {
+    "capability-gateway": {
       "command": "node",
       "args": [
         "/absolute/path/to/mcp-capability-matchmaker/dist/mcp-server.js",
@@ -32,100 +32,85 @@ Add the server to a client, passing the catalog it should analyze:
 }
 ```
 
-Codex `config.toml` equivalent:
+The package also installs the equivalent executable alias
+`mcp-capability-gateway` (the historical `mcp-capability-matchmaker` alias is
+retained). For local development:
 
-```toml
-[mcp_servers.capability-matchmaker]
-command = "node"
-args = ["/absolute/path/to/mcp-capability-matchmaker/dist/mcp-server.js", "--catalog", "/absolute/path/to/catalog.json"]
+```bash
+npm run dev:mcp -- --catalog examples/catalog.json
 ```
 
-The default catalog can alternatively be set with `MCP_MATCH_CATALOG`. Each
-tool call can override it with `catalogPath`.
+The gateway connects all configured upstreams in parallel. A healthy upstream
+is still available when another one fails. Discovered tools are published as
+`server__tool`; names are normalized and made unique when necessary. Calls to
+those tools are forwarded to the original upstream tool with its JSON Schema,
+annotations, output schema, and result content preserved.
 
-The server exposes two local, read-only tools:
+The gateway also exposes two built-in read-only tools:
 
 | MCP tool | Purpose |
 | --- | --- |
-| `recommend_tools` | Recommend an explainable, size-limited tool set for a workflow |
-| `inspect_catalog` | Report catalog size, risk counts, and metadata gaps |
+| `gateway__recommend_tools` | Recommend a small, explainable set from currently connected tools |
+| `gateway__inspect_catalog` | Report configured upstreams, connection state, live tool counts, and metadata gaps |
 
-For local development, run `npm run dev:mcp -- --catalog examples/catalog.json`.
+The gateway uses stdio for its downstream interface. Upstreams may use either
+stdio or Streamable HTTP. HTTP authentication belongs in `headers`. Every
+`env` or `headers` value must be a complete `${ENV_VAR}` placeholder resolved
+from the gateway process environment. Missing variables disable only the
+affected upstream and are never returned in status or error messages.
 
-MCP Capability Matchmaker indexes a local registry snapshot or MCP manifest,
-ranks tools by task relevance, checks required JSON Schema inputs, removes
-redundant capabilities, estimates tool-context cost, and generates candidate
-configuration for Claude, Cursor, or Codex.
+## Catalog format
 
-It is deliberately read-only: the CLI never installs, connects to, or executes
-an MCP server.
-
-## Why this exists
-
-MCP registries answer “what servers exist?” They do not yet answer:
-
-- Which tools cover this workflow?
-- What is the smallest useful combination?
-- Which required inputs are still missing?
-- Are multiple tools exposing the same capability?
-- How much tool-schema context will the selection consume?
-
-## Quick start
-
-```bash
-npm install
-npm run build
-
-node dist/cli.js inspect --catalog examples/catalog.json
-
-node dist/cli.js recommend \
-  "Read Linear issue ENG-42, modify the GitHub repository, then send a Slack notification" \
-  --catalog examples/catalog.json
-```
-
-Generate a candidate client configuration:
-
-```bash
-node dist/cli.js recommend "Read a Linear issue" \
-  --catalog examples/catalog.json \
-  --format codex
-```
-
-Normalize a registry export or local MCP catalog:
-
-```bash
-node dist/cli.js index examples/registry-export.json --output catalog.json
-```
-
-HTTP(S) JSON exports are accepted by `index` as well. Registry formats are
-still evolving, so the MVP normalizer accepts common `servers`, `data`, and
-`results` arrays. A normalized catalog always has this shape:
+Catalog files use `version: 1`. `tools` is optional in the gateway workflow and
+defaults to an empty array: live `tools/list` results are authoritative. Static
+tools are still useful to the offline CLI for ranking and metadata review.
 
 ```json
 {
   "version": 1,
   "servers": [
     {
-      "name": "example",
-      "transport": { "command": "npx", "args": ["example-mcp"] },
-      "tools": [
-        {
-          "name": "search",
-          "description": "Search records",
-          "capabilities": ["search"],
-          "inputSchema": {
-            "type": "object",
-            "properties": { "query": { "type": "string" } },
-            "required": ["query"]
-          }
-        }
-      ]
+      "name": "linear",
+      "description": "Read and update Linear issues.",
+      "transport": {
+        "command": "npx",
+        "args": ["-y", "@example/linear-mcp"],
+        "env": { "LINEAR_API_KEY": "${LINEAR_API_KEY}" }
+      },
+      "tools": []
+    },
+    {
+      "name": "slack",
+      "transport": {
+        "url": "https://mcp.example.com/slack",
+        "headers": { "Authorization": "${SLACK_AUTHORIZATION}" }
+      },
+      "tools": []
     }
   ]
 }
 ```
 
-## Commands
+Each transport is either stdio (`command`, optional `args` and `env`) or
+Streamable HTTP (`url`, optional `headers`). Treat a catalog as executable
+configuration: starting the gateway can execute local commands and make
+network requests.
+
+## Offline CLI
+
+The `mcp-match` CLI never starts, connects to, or executes an MCP server. It
+normalizes registry exports, checks metadata quality, and produces an
+explainable tool recommendation.
+
+```bash
+node dist/cli.js index examples/registry-export.json --output catalog.json
+node dist/cli.js inspect --catalog catalog.json
+node dist/cli.js recommend \
+  "Read Linear issue ENG-42, modify the GitHub repository, then notify Slack" \
+  --catalog catalog.json
+```
+
+Commands:
 
 | Command | Purpose |
 | --- | --- |
@@ -133,34 +118,18 @@ still evolving, so the MVP normalizer accepts common `servers`, `data`, and
 | `mcp-match inspect -c <catalog>` | Report catalog size and metadata quality |
 | `mcp-match recommend <task> -c <catalog>` | Select and explain a minimal tool set |
 
-Output formats: `markdown`, `json`, `claude`, `cursor`, and `codex`.
+Output formats are `markdown`, `json`, `claude`, `cursor`, and `codex`.
 
-## How selection works
+## Runtime boundaries
 
-1. Tokenize the task and expand a small transparent synonym list.
-2. Rank tool and server descriptions with an IDF-weighted text score.
-3. Prefer tools that cover currently uncovered task terms.
-4. Stop at the configured tool limit.
-5. Report required JSON Schema inputs, overlap, risk, and context estimate.
-
-No embedding API, LLM, telemetry service, or account is required.
-
-## Current limitations
-
-- Registry metadata and tool descriptions can be incomplete.
-- The matcher does not prove that a multi-tool workflow is executable.
-- Input availability is inferred from task text; it is intentionally
-  conservative.
-- Generated configuration is a reviewable candidate, not an installation
-  instruction or safety endorsement.
-
-## Roadmap
-
-- Official MCP Registry adapter with versioned fixtures.
-- Optional local embedding reranker.
-- Tool-to-tool input/output compatibility graph.
-- Context-budget optimization and policy filters.
-- Signed catalog snapshots and provenance display.
+- Only Tools are proxied in this release; Resources, Prompts, Sampling,
+  Elicitation, and task-based execution are not gateway features.
+- There is no gateway-level automatic reconnect. Streamable HTTP transport may
+  perform its own short-lived reconnects.
+- The gateway downstream transport is stdio only; HTTP gateway serving,
+  production authentication, auditing, and rate limiting are out of scope.
+- A failed upstream is isolated and reported by the inspection tool. A failed
+  refresh keeps its last known tool snapshot until the connection closes.
 
 ## Development
 
