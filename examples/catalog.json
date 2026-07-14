@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "generatedAt": "2026-07-14T00:00:00.000Z",
+  "servers": [
+    {
+      "name": "linear",
+      "description": "Read and update Linear issues and projects.",
+      "homepage": "https://linear.app",
+      "transport": {
+        "command": "npx",
+        "args": ["-y", "@example/linear-mcp"],
+        "env": { "LINEAR_API_KEY": "${LINEAR_API_KEY}" }
+      },
+      "tools": [
+        {
+          "name": "get_issue",
+          "description": "Read a Linear issue or ticket by issue identifier.",
+          "capabilities": ["issue", "read", "linear"],
+          "risk": "low",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "issue_id": { "type": "string" } },
+            "required": ["issue_id"]
+          }
+        },
+        {
+          "name": "update_issue",
+          "description": "Update a Linear issue title, state, or description.",
+          "capabilities": ["issue", "update", "linear"],
+          "risk": "medium",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "issue_id": { "type": "string" },
+              "description": { "type": "string" }
+            },
+            "required": ["issue_id"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "github",
+      "description": "Search repositories, edit files, and open pull requests on GitHub.",
+      "transport": {
+        "command": "docker",
+        "args": ["run", "-i", "--rm", "ghcr.io/example/github-mcp"],
+        "env": { "GITHUB_TOKEN": "${GITHUB_TOKEN}" }
+      },
+      "tools": [
+        {
+          "name": "search_code",
+          "description": "Search code in a GitHub repository.",
+          "capabilities": ["repository", "search", "github"],
+          "risk": "low",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": { "type": "string" },
+              "query": { "type": "string" }
+            },
+            "required": ["repository", "query"]
+          }
+        },
+        {
+          "name": "create_pull_request",
+          "description": "Modify repository files and create a GitHub pull request.",
+          "capabilities": ["repository", "modify", "pull request", "github"],
+          "risk": "high",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repository": { "type": "string" },
+              "branch": { "type": "string" },
+              "changes": { "type": "array" }
+            },
+            "required": ["repository", "branch", "changes"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "slack",
+      "description": "Send messages and notifications to Slack channels.",
+      "transport": {
+        "url": "https://mcp.example.com/slack"
+      },
+      "tools": [
+        {
+          "name": "post_message",
+          "description": "Send a Slack notification or message to a channel.",
+          "capabilities": ["message", "notify", "slack"],
+          "risk": "medium",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "channel": { "type": "string" },
+              "text": { "type": "string" }
+            },
+            "required": ["channel", "text"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "filesystem",
+      "description": "Read and write files in an approved local directory.",
+      "transport": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"]
+      },
+      "tools": [
+        {
+          "name": "read_file",
+          "description": "Read a local text file.",
+          "capabilities": ["file", "read"],
+          "risk": "low",
+          "inputSchema": {
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"]
+          }
+        }
+      ]
+    }
+  ]
+}

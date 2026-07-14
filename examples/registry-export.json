@@ -1,0 +1,23 @@
+{
+  "servers": [
+    {
+      "name": "demo-calendar",
+      "description": "Calendar scheduling tools",
+      "transport": { "command": "npx", "args": ["demo-calendar-mcp"] },
+      "tools": [
+        {
+          "name": "create_event",
+          "description": "Create a calendar event",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string" },
+              "start": { "type": "string" }
+            },
+            "required": ["title", "start"]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "name": "mcp-capability-matchmaker",
+  "version": "0.1.0",
+  "description": "Recommend the smallest explainable MCP tool set for a workflow.",
+  "type": "module",
+  "bin": {
+    "mcp-match": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx src/cli.ts",
+    "test": "vitest run",
+    "check": "npm run build && npm test"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "agent",
+    "tool-selection",
+    "cli"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ywh0606/mcp-capability-matchmaker.git"
+  },
+  "homepage": "https://github.com/ywh0606/mcp-capability-matchmaker#readme",
+  "bugs": {
+    "url": "https://github.com/ywh0606/mcp-capability-matchmaker/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "commander": "^14.0.0",
+    "yaml": "^2.8.1",
+    "zod": "^4.1.11"
+  },
+  "devDependencies": {
+    "@types/node": "^24.7.2",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
