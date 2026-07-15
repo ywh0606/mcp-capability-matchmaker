@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 - 2026-07-15
+
+- Automatically reconnect upstreams that close after a successful connection.
+- Remove stale routes during outages and republish live tools after recovery.
+- Use bounded exponential backoff and expose retry status through gateway
+  inspection.
+- Guard refresh and close callbacks by client identity so stale events cannot
+  replace or remove a newer connection.
+- Cancel pending retries and close in-flight clients during gateway shutdown.
+
 ## 0.3.0 - 2026-07-14
 
 - Upgrade the static recommendation server into a runtime MCP gateway.

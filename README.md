@@ -46,6 +46,12 @@ is still available when another one fails. Discovered tools are published as
 those tools are forwarded to the original upstream tool with its JSON Schema,
 annotations, output schema, and result content preserved.
 
+When a connected upstream closes, the gateway removes its stale routes
+immediately and reconnects with exponential backoff (1 second initially,
+capped at 30 seconds). A successful reconnect republishes the live tools and
+notifies downstream clients. Reconnect attempts and the next delay are visible
+through `gateway__inspect_catalog`.
+
 The gateway also exposes two built-in read-only tools:
 
 | MCP tool | Purpose |
@@ -124,8 +130,9 @@ Output formats are `markdown`, `json`, `claude`, `cursor`, and `codex`.
 
 - Only Tools are proxied in this release; Resources, Prompts, Sampling,
   Elicitation, and task-based execution are not gateway features.
-- There is no gateway-level automatic reconnect. Streamable HTTP transport may
-  perform its own short-lived reconnects.
+- Gateway-level reconnect handles closed upstream connections. Initial startup
+  failures remain isolated and require a gateway restart after configuration or
+  credential fixes.
 - The gateway downstream transport is stdio only; HTTP gateway serving,
   production authentication, auditing, and rate limiting are out of scope.
 - A failed upstream is isolated and reported by the inspection tool. A failed

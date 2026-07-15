@@ -1,6 +1,6 @@
 {
   "name": "mcp-capability-matchmaker",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "An MCP gateway that discovers, recommends, and proxies tools from configured upstream servers.",
   "type": "module",
   "bin": {
