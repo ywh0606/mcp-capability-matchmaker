@@ -13,7 +13,7 @@ import { recommend } from "./recommend.js";
 import type { Catalog, RankedTool, Recommendation, Server, Tool } from "./types.js";
 
 const SERVER_NAME = "mcp-capability-matchmaker";
-const SERVER_VERSION = "0.3.0";
+const SERVER_VERSION = "0.4.0";
 
 const readOnlyAnnotations = {
   readOnlyHint: true,

@@ -7,8 +7,10 @@ import type { CallToolResult, Tool as McpTool } from "@modelcontextprotocol/sdk/
 import type { Catalog, Server, TransportConfig } from "./types.js";
 
 const CLIENT_NAME = "mcp-capability-gateway";
-const CLIENT_VERSION = "0.3.0";
+const CLIENT_VERSION = "0.4.0";
 const INITIALIZE_TIMEOUT_MS = 10_000;
+const RECONNECT_INITIAL_DELAY_MS = 1_000;
+const RECONNECT_MAX_DELAY_MS = 30_000;
 const ENV_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const BUILTIN_NAMES = new Set(["gateway__recommend_tools", "gateway__inspect_catalog"]);
 
@@ -30,7 +32,7 @@ export interface UpstreamClient {
   close(): Promise<void>;
 }
 
-export type UpstreamState = "connected" | "degraded" | "failed" | "closed";
+export type UpstreamState = "connected" | "degraded" | "reconnecting" | "failed" | "closed";
 
 export type UpstreamStatus = {
   server: string;
@@ -38,6 +40,8 @@ export type UpstreamStatus = {
   transport?: "stdio" | "streamable-http";
   tools: number;
   error?: string;
+  reconnectAttempt?: number;
+  reconnectInMs?: number;
 };
 
 export type GatewayTool = {
@@ -51,6 +55,9 @@ export type GatewayOptions = {
   clientFactory?: (server: Server, onToolsChanged: (error: Error | null, tools: McpTool[] | null) => void) => UpstreamClient;
   transportFactory?: (server: Server, secrets: string[]) => Transport;
   initializeTimeoutMs?: number;
+  reconnect?: boolean;
+  reconnectInitialDelayMs?: number;
+  reconnectMaxDelayMs?: number;
 };
 
 type Connection = {
@@ -141,6 +148,10 @@ export class GatewayRuntime {
   private readonly statusMap = new Map<Server, UpstreamStatus>();
   private readonly secrets: string[] = [];
   private readonly refreshGenerations = new Map<Server, number>();
+  private readonly reconnectAttempts = new Map<Server, number>();
+  private readonly reconnectTimers = new Map<Server, ReturnType<typeof setTimeout>>();
+  private readonly pendingClients = new Set<UpstreamClient>();
+  private readonly closedClients = new WeakSet<UpstreamClient>();
   private changeHandler?: () => void;
   private closing = false;
   private closePromise?: Promise<void>;
@@ -165,25 +176,35 @@ export class GatewayRuntime {
     this.changeHandler?.();
   }
 
-  private async connectServer(server: Server): Promise<void> {
+  private async connectServer(server: Server, reconnecting = false): Promise<void> {
+    if (this.closing) return;
     if (!server.transport) {
       this.statusMap.set(server, { server: server.name, state: "failed", tools: 0, error: "No transport configured" });
       return;
     }
     let client: UpstreamClient | undefined;
     try {
-      const onChanged = (error: Error | null, tools: McpTool[] | null) => void this.refreshServer(server, error, tools);
+      const onChanged = (error: Error | null, tools: McpTool[] | null) => {
+        if (client) void this.refreshServer(server, client, error, tools);
+      };
       client = this.options.clientFactory?.(server, onChanged) ?? new Client(
         { name: CLIENT_NAME, version: CLIENT_VERSION },
         { listChanged: { tools: { autoRefresh: false, onChanged } } }
       );
-      client.onclose = () => this.handleClose(server);
-      client.onerror = error => this.handleError(server, error);
+      this.pendingClients.add(client);
+      client.onclose = () => this.handleClose(server, client!);
+      client.onerror = error => this.handleError(server, client!, error);
       const transport = this.options.transportFactory?.(server, this.secrets)
         ?? createUpstreamTransport(server, this.secrets);
       const timeout = this.options.initializeTimeoutMs ?? INITIALIZE_TIMEOUT_MS;
       await client.connect(transport, { timeout });
       const tools = supportedTools(await discoverTools(client, { timeout }));
+      if (this.closing) {
+        await this.closeClient(client);
+        this.pendingClients.delete(client);
+        return;
+      }
+      this.pendingClients.delete(client);
       this.connections.set(server, { server, client, tools });
       this.statusMap.set(server, {
         server: server.name,
@@ -191,22 +212,37 @@ export class GatewayRuntime {
         transport: transportType(server.transport),
         tools: tools.length
       });
+      this.reconnectAttempts.delete(server);
+      if (reconnecting) {
+        this.rebuildRoutes();
+        this.emitToolsChanged();
+      }
     } catch (error) {
-      if (client) await client.close().catch(() => undefined);
+      if (client) {
+        await this.closeClient(client);
+        this.pendingClients.delete(client);
+      }
+      if (this.closing) return;
       this.statusMap.set(server, {
         server: server.name,
-        state: "failed",
+        state: reconnecting ? "reconnecting" : "failed",
         transport: transportType(server.transport),
         tools: 0,
         error: redact(error, this.secrets)
       });
+      if (reconnecting) this.scheduleReconnect(server);
     }
   }
 
-  private async refreshServer(server: Server, error: Error | null, tools: McpTool[] | null): Promise<void> {
+  private async refreshServer(
+    server: Server,
+    client: UpstreamClient,
+    error: Error | null,
+    tools: McpTool[] | null
+  ): Promise<void> {
     if (this.closing) return;
     const connection = this.connections.get(server);
-    if (!connection) return;
+    if (!connection || connection.client !== client) return;
     const generation = (this.refreshGenerations.get(server) ?? 0) + 1;
     this.refreshGenerations.set(server, generation);
     const isCurrentRefresh = () =>
@@ -248,8 +284,8 @@ export class GatewayRuntime {
     this.emitToolsChanged();
   }
 
-  private handleError(server: Server, error: Error): void {
-    if (this.closing || !this.connections.has(server)) return;
+  private handleError(server: Server, client: UpstreamClient, error: Error): void {
+    if (this.closing || this.connections.get(server)?.client !== client) return;
     this.statusMap.set(server, {
       ...this.statusMap.get(server)!,
       state: "degraded",
@@ -257,21 +293,54 @@ export class GatewayRuntime {
     });
   }
 
-  private handleClose(server: Server): void {
+  private handleClose(server: Server, client: UpstreamClient): void {
     if (this.closing) return;
     const connection = this.connections.get(server);
-    if (!connection) return;
+    if (!connection || connection.client !== client) return;
     this.connections.delete(server);
     this.refreshGenerations.delete(server);
+    const reconnect = this.options.reconnect !== false;
     this.statusMap.set(server, {
       server: server.name,
-      state: "closed",
+      state: reconnect ? "reconnecting" : "closed",
       transport: server.transport ? transportType(server.transport) : undefined,
       tools: 0,
       error: "Upstream connection closed"
     });
     this.rebuildRoutes();
     this.emitToolsChanged();
+    if (reconnect) this.scheduleReconnect(server);
+  }
+
+  private scheduleReconnect(server: Server): void {
+    if (this.closing || this.reconnectTimers.has(server)) return;
+    const attempt = (this.reconnectAttempts.get(server) ?? 0) + 1;
+    this.reconnectAttempts.set(server, attempt);
+    const initial = Math.max(0, this.options.reconnectInitialDelayMs ?? RECONNECT_INITIAL_DELAY_MS);
+    const maximum = Math.max(initial, this.options.reconnectMaxDelayMs ?? RECONNECT_MAX_DELAY_MS);
+    const delay = Math.min(maximum, initial * (2 ** Math.min(attempt - 1, 30)));
+    const current = this.statusMap.get(server);
+    this.statusMap.set(server, {
+      server: server.name,
+      state: "reconnecting",
+      transport: server.transport ? transportType(server.transport) : undefined,
+      tools: 0,
+      error: current?.error,
+      reconnectAttempt: attempt,
+      reconnectInMs: delay
+    });
+    const timer = setTimeout(() => {
+      this.reconnectTimers.delete(server);
+      void this.connectServer(server, true);
+    }, delay);
+    timer.unref?.();
+    this.reconnectTimers.set(server, timer);
+  }
+
+  private async closeClient(client: UpstreamClient): Promise<void> {
+    if (this.closedClients.has(client)) return;
+    this.closedClients.add(client);
+    await client.close().catch(() => undefined);
   }
 
   private rebuildRoutes(): void {
@@ -346,8 +415,13 @@ export class GatewayRuntime {
     if (!this.closePromise) {
       this.closing = true;
       const connections = [...this.connections.values()];
+      const pendingClients = [...this.pendingClients];
       this.connections.clear();
+      this.pendingClients.clear();
       this.refreshGenerations.clear();
+      for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+      this.reconnectTimers.clear();
+      this.reconnectAttempts.clear();
       for (const server of this.catalog.servers) {
         const current = this.statusMap.get(server);
         if (current && current.state !== "failed") {
@@ -356,7 +430,7 @@ export class GatewayRuntime {
       }
       this.toolMap = new Map();
       this.closePromise = Promise.allSettled(
-        connections.map(connection => connection.client.close())
+        [...connections.map(connection => connection.client), ...pendingClients].map(client => this.closeClient(client))
       ).then(() => undefined);
     }
     await this.closePromise;

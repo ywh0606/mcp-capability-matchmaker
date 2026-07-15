@@ -281,8 +281,114 @@ describe("MCP gateway", () => {
 
     closeUpstream?.();
     expect(runtime.tools()).toEqual([]);
-    expect(runtime.statuses()[0].state).toBe("closed");
+    expect(runtime.statuses()[0].state).toBe("reconnecting");
     expect(changes).toBe(2);
+    await runtime.close();
+  });
+
+  it("reconnects a closed upstream with exponential backoff and restores its routes", async () => {
+    const catalog: Catalog = {
+      version: 1,
+      servers: [{ name: "recovering", transport: { command: "unused" }, tools: [] }]
+    };
+    let closeUpstream: (() => void) | undefined;
+    let connects = 0;
+    let failSecond: (() => void) | undefined;
+    const runtime = await GatewayRuntime.connect(catalog, {
+      reconnectInitialDelayMs: 100,
+      reconnectMaxDelayMs: 200,
+      transportFactory: () => ({} as Transport),
+      clientFactory: () => ({
+        async connect() {
+          connects += 1;
+          if (connects === 2) {
+            await new Promise<void>((_resolve, reject) => {
+              failSecond = () => reject(new Error("still unavailable"));
+            });
+          }
+        },
+        async listTools() {
+          return { tools: [{ name: `tool-${connects}`, inputSchema: { type: "object" } }] };
+        },
+        async callTool() { return { content: [] }; },
+        async close() {},
+        set onclose(handler: (() => void) | undefined) { closeUpstream = handler; }
+      })
+    });
+
+    expect(runtime.tools()[0].gatewayName).toBe("recovering__tool-1");
+    closeUpstream?.();
+    expect(runtime.tools()).toEqual([]);
+    expect(runtime.statuses()[0]).toMatchObject({
+      state: "reconnecting", reconnectAttempt: 1, reconnectInMs: 100
+    });
+    await expect.poll(() => connects).toBe(2);
+    failSecond?.();
+    await expect.poll(() => runtime.statuses()[0].reconnectAttempt).toBe(2);
+    expect(runtime.statuses()[0].reconnectInMs).toBe(200);
+    await expect.poll(() => connects).toBe(3);
+    await expect.poll(() => runtime.tools()[0]?.gatewayName).toBe("recovering__tool-3");
+    expect(runtime.statuses()[0]).toMatchObject({ state: "connected", tools: 1 });
+    expect(runtime.statuses()[0].reconnectAttempt).toBeUndefined();
+    await runtime.close();
+  });
+
+  it("can disable reconnect for embedders that manage recovery themselves", async () => {
+    const catalog: Catalog = {
+      version: 1,
+      servers: [{ name: "optional", transport: { command: "unused" }, tools: [] }]
+    };
+    let closeUpstream: (() => void) | undefined;
+    let connects = 0;
+    const runtime = await GatewayRuntime.connect(catalog, {
+      reconnect: false,
+      transportFactory: () => ({} as Transport),
+      clientFactory: () => ({
+        async connect() { connects += 1; },
+        async listTools() { return { tools: [] }; },
+        async callTool() { return { content: [] }; },
+        async close() {},
+        set onclose(handler: (() => void) | undefined) { closeUpstream = handler; }
+      })
+    });
+    closeUpstream?.();
+    expect(runtime.statuses()[0].state).toBe("closed");
+    await new Promise(resolve => setTimeout(resolve, 15));
+    expect(connects).toBe(1);
+    await runtime.close();
+  });
+
+  it("ignores a stale close event after a replacement connection is healthy", async () => {
+    const catalog: Catalog = {
+      version: 1,
+      servers: [{ name: "identity", transport: { command: "unused" }, tools: [] }]
+    };
+    const closeHandlers: Array<(() => void) | undefined> = [];
+    let clients = 0;
+    const runtime = await GatewayRuntime.connect(catalog, {
+      reconnectInitialDelayMs: 0,
+      reconnectMaxDelayMs: 0,
+      transportFactory: () => ({} as Transport),
+      clientFactory: () => {
+        const index = clients++;
+        return {
+          async connect() {},
+          async listTools() {
+            return { tools: [{ name: `tool-${index}`, inputSchema: { type: "object" } }] };
+          },
+          async callTool() { return { content: [] }; },
+          async close() {},
+          set onclose(handler: (() => void) | undefined) { closeHandlers[index] = handler; }
+        };
+      }
+    });
+
+    closeHandlers[0]?.();
+    await expect.poll(() => runtime.tools()[0]?.gatewayName).toBe("identity__tool-1");
+    closeHandlers[0]?.();
+    expect(runtime.tools()[0]?.gatewayName).toBe("identity__tool-1");
+    expect(runtime.statuses()[0].state).toBe("connected");
+    await runtime.close();
   });
 
   it("notifies downstream clients after an upstream tool-list refresh", async () => {
@@ -394,10 +500,10 @@ describe("MCP gateway", () => {
     notify?.(null, null);
     await expect.poll(() => rejectRefresh).toBeTypeOf("function");
     closeUpstream?.();
-    expect(runtime.statuses()[0].state).toBe("closed");
+    expect(runtime.statuses()[0].state).toBe("reconnecting");
     rejectRefresh?.(new Error("refresh failed after close"));
     await Promise.resolve();
-    expect(runtime.statuses()[0].state).toBe("closed");
+    expect(runtime.statuses()[0].state).toBe("reconnecting");
     expect(runtime.tools()).toEqual([]);
     await runtime.close();
   });

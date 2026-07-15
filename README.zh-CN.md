@@ -41,6 +41,10 @@ npm run dev:mcp -- --catalog examples/catalog.json
 追加稳定后缀。调用会转发到原始上游，并保留 JSON Schema、annotations、
 output schema 以及文本、图片、音频、嵌入资源和结构化结果等内容。
 
+已连接的上游断开后，网关会立即撤下失效路由，并以指数退避自动重连（初始
+1 秒，上限 30 秒）。重连成功后会重新发布实时工具并通知下游客户端；当前
+重试次数和下次等待时间可通过 `gateway__inspect_catalog` 查看。
+
 网关还提供两个只读内置工具：
 
 | MCP 工具 | 用途 |
@@ -114,7 +118,8 @@ node dist/cli.js recommend \
 
 - 本版本只代理 Tools；不代理 Resources、Prompts、Sampling、Elicitation 和
   task-based execution。
-- 不提供网关级自动重连；Streamable HTTP transport 自身的短暂重连仍可能生效。
+- 网关会自动重连已断开的上游。首次启动即失败的上游仍保持隔离；修复配置或
+  凭据后需要重启网关。
 - 网关下游只支持 stdio；HTTP 网关入口、生产级鉴权、审计和限流不在本轮范围内。
 - 单个上游失败会被隔离并显示在检查结果中；刷新失败时保留上一份工具快照，
   直到连接关闭。
